@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>八周年快乐 - 我们永远在一起</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Microsoft YaHei', 'Heiti SC', sans-serif; }
+        #bg-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+        #canvas-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
+        h1.main-title {
+            position: absolute; top: 30px; left: 30px; color: #fff;
+            font-size: 3.5rem; letter-spacing: 5px; 
+            text-shadow: 0 0 20px #ff1493, 0 0 40px #ff69b4;
+            margin: 0; font-weight: bold;
+            font-family: 'KaiTi', '楷体', serif; 
+        }
+        #webcam { position: absolute; bottom: 10px; right: 10px; width: 160px; height: 120px; transform: scaleX(-1); border-radius: 8px; opacity: 0.6; z-index: 20; pointer-events: auto; border: 2px solid #ff69b4;}
+        #start-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8); z-index: 50;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            pointer-events: auto; backdrop-filter: blur(10px);
+        }
+        .file-label { 
+            background: linear-gradient(45deg, #ff69b4, #ff1493); 
+            color: white; padding: 15px 50px; border-radius: 50px; cursor: pointer; 
+            font-size: 1.5rem; margin-top: 30px; box-shadow: 0 0 30px rgba(255,20,147, 0.6);
+            transition: transform 0.3s;
+        }
+        .file-label:hover { transform: scale(1.1); }
+        input[type="file"] { display: none; }
+        #loader { color: #ff69b4; margin-top: 20px; font-weight: bold; display: none; font-size: 1.2rem; }
+        #ending-layer { 
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
+            display: none; align-items: center; justify-content: center; flex-direction: column;
+            background: rgba(0,0,0,0.7); z-index: 100; pointer-events: none;
+        }
+        .ending-text {
+            font-size: 5rem; color: #fff; font-weight: 800; opacity: 0;
+            text-shadow: 0 0 30px #ff1493, 0 0 60px #ff69b4; text-align: center; line-height: 1.3;
+            transform: scale(0.8);
+            font-family: 'KaiTi', '楷体', serif;
+        }
+        canvas#fx-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+        .controls { position: absolute; bottom: 30px; left: 30px; pointer-events: auto; display: none; gap: 15px; z-index: 30; }
+        button { background: rgba(255,105,180,0.3); border: 1px solid #ff69b4; color: white; padding: 10px 24px; border-radius: 30px; cursor: pointer; font-size: 1rem; transition: 0.3s;}
+        button:hover { background: rgba(255,105,180,0.6); box-shadow: 0 0 15px #ff69b4; }
+    </style>
+</head>
+<body>
+    <canvas id="bg-canvas"></canvas>
+    <div id="start-screen">
+        <h2 style="color:white; font-size: 4rem; text-shadow: 0 0 30px #ff69b4; font-family: 'KaiTi', serif;">八周年快乐</h2>
+        <p style="color:#ffb6c1; font-size: 1.5rem; margin-top: 10px;">我们一起走过的2922天</p>
+        <label for="file-input" class="file-label">💖 导入我们的回忆 (多选)</label>
+        <input type="file" id="file-input" multiple accept="image/*,video/*">
+        <div id="loader">正在编织回忆...</div>
+    </div>
+    <video id="webcam" autoplay playsinline muted></video>
+    <div id="ui-layer"><h1 class="main-title">八周年快乐</h1></div>
+    <div class="controls" id="main-controls">
+        <button id="btn-music">🎵 播放音乐</button>
+        <button id="btn-reset">🔄 重置</button>
+        <button id="btn-end">✨ 直接看结局</button>
+    </div>
+    <div id="canvas-container"></div>
+    <div id="ending-layer">
+        <canvas id="fx-canvas"></canvas>
+        <div class="ending-text">我们永远在一起<br>永远相爱</div>
+    </div>
+    
+    <audio id="bgm" loop>
+        <source src="We Don't Talk Anymore (伴奏)-Jung Kook.mp3" type="audio/mpeg">
+    </audio>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+    <script type="module">
+        import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0";
+
+        const config = {
+            scatterRadius: 60,
+            heartScale: 3.5,
+            photoWidth: 12, // 保持大尺寸
+            photoGap: 1.5,
+            // --- 调整：速度放慢 ---
+            autoRotateSpeed: 0.0015 // 原来是 0.004，现在非常缓慢优雅
+        };
+
+        const state = {
+            mode: 'scatter', 
+            particles: [],
+            isProcessing: false,
+            dynamicRadius: 35,
+            cameraDistance: 35, // 保持近距离
+            totalRotation: 0 
+        };
+
+        // --- 星空背景 ---
+        function initRomanticBackground() {
+            const canvas = document.getElementById('bg-canvas');
+            const ctx = canvas.getContext('2d');
+            let width, height;
+            const stars = [], flares = [];
+            function resize() { width = canvas.width = window.innerWidth; height = canvas.height = window.innerHeight; }
+            window.addEventListener('resize', resize); resize();
+            for (let i = 0; i < 200; i++) stars.push({ x: Math.random()*width, y: Math.random()*height, r: Math.random()*1.5, a: Math.random(), s: Math.random()*0.05 });
+            for (let i = 0; i < 10; i++) flares.push({ x: Math.random()*width, y: Math.random()*height, r: 100+Math.random()*200, c: Math.random()>0.5?'rgba(255,105,180,0.1)':'rgba(147,112,219,0.1)', vx:(Math.random()-0.5)*0.2, vy:(Math.random()-0.5)*0.2 });
+            function animateBg() {
+                ctx.clearRect(0,0,width,height);
+                const g = ctx.createLinearGradient(0,0,0,height); g.addColorStop(0,'#1a001a'); g.addColorStop(1,'#000000');
+                ctx.fillStyle = g; ctx.fillRect(0,0,width,height);
+                flares.forEach(f => { f.x+=f.vx; f.y+=f.vy; if(f.x<-f.r||f.x>width+f.r) f.vx*=-1; if(f.y<-f.r||f.y>height+f.r) f.vy*=-1; const rg = ctx.createRadialGradient(f.x,f.y,0,f.x,f.y,f.r); rg.addColorStop(0,f.c); rg.addColorStop(1,'rgba(0,0,0,0)'); ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(f.x,f.y,f.r,0,Math.PI*2); ctx.fill(); });
+                ctx.fillStyle='white'; stars.forEach(s => { s.a+=s.s; if(s.a>1||s.a<0) s.s*=-1; ctx.globalAlpha=s.a; ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2); ctx.fill(); });
+                ctx.globalAlpha=1; requestAnimationFrame(animateBg);
+            }
+            animateBg();
+        }
+        initRomanticBackground();
+
+        // --- 文件加载 ---
+        const fileInput = document.getElementById('file-input');
+        fileInput.addEventListener('change', async (e) => {
+            const files = Array.from(e.target.files);
+            if (!files.length) return;
+            document.getElementById('loader').style.display = 'block';
+            const loaded = await Promise.all(files.map(loadFile));
+            const valid = loaded.filter(m => m);
+            if (valid.length) {
+                initThreeJS(valid); initHandTracking();
+                gsap.to('#start-screen', { opacity: 0, duration: 1.5, onComplete: () => {
+                    document.getElementById('start-screen').style.display = 'none';
+                    document.getElementById('main-controls').style.display = 'flex';
+                }});
+            }
+        });
+
+        function loadFile(file) {
+            return new Promise(resolve => {
+                const url = URL.createObjectURL(file);
+                if (file.type.startsWith('video')) {
+                    const video = document.createElement('video'); video.src = url; video.muted = true; video.loop = true; video.playsInline = true;
+                    video.play().then(() => resolve({ type: 'video', el: video })).catch(() => resolve(null));
+                } else { new THREE.TextureLoader().load(url, tex => resolve({ type: 'image', tex: tex }), undefined, () => resolve(null)); }
+            });
+        }
+
+        // --- Three.js ---
+        let scene, camera, renderer, group;
+        function initThreeJS(mediaItems) {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 2000);
+            camera.position.z = 45; 
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            container.appendChild(renderer.domElement);
+            group = new THREE.Group(); scene.add(group);
+            scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+            const pl = new THREE.PointLight(0xff69b4, 2, 100); pl.position.set(10,20,30); scene.add(pl);
+
+            const geo = new THREE.PlaneGeometry(config.photoWidth, config.photoWidth * 0.75); 
+            const circumference = mediaItems.length * (config.photoWidth + config.photoGap);
+            state.dynamicRadius = Math.max(35, circumference / (2 * Math.PI));
+            // --- 动态距离计算 ---
+            state.cameraDistance = state.dynamicRadius + 40; 
+
+            mediaItems.forEach((media, i) => {
+                let mat;
+                if (media.type === 'video') { const tex = new THREE.VideoTexture(media.el); tex.minFilter = THREE.LinearFilter; mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }); } 
+                else { mat = new THREE.MeshBasicMaterial({ map: media.tex, side: THREE.DoubleSide }); }
+                const mesh = new THREE.Mesh(geo, mat);
+                
+                const sp = new THREE.Vector3((Math.random()-0.5)*config.scatterRadius*2, (Math.random()-0.5)*config.scatterRadius*2, (Math.random()-0.5)*config.scatterRadius*2);
+                const t = (i/mediaItems.length)*Math.PI*2;
+                const x = 16*Math.pow(Math.sin(t),3);
+                const y = 13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t);
+                const hp = new THREE.Vector3(x*config.heartScale*0.15, y*config.heartScale*0.15, (Math.random()-0.5)*15);
+                
+                const angle = (i / mediaItems.length) * Math.PI * 2;
+                
+                mesh.userData = { id: i, angle: angle, scatterPos: sp, heartPos: hp, originalScale: new THREE.Vector3(1,1,1) };
+                mesh.position.copy(sp); mesh.rotation.set(Math.random()*Math.PI, Math.random()*Math.PI, 0);
+                group.add(mesh); state.particles.push(mesh);
+            });
+            animate();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (state.mode === 'scatter') {
+                group.rotation.y += 0.001;
+                state.particles.forEach(p => {
+                    p.position.lerp(p.userData.scatterPos, 0.05); p.rotation.x += 0.002; p.scale.lerp(p.userData.originalScale, 0.05); p.material.opacity = 1;
+                });
+            } else if (state.mode === 'heart') {
+                group.rotation.y += 0.005;
+                state.particles.forEach(p => {
+                    p.position.lerp(p.userData.heartPos, 0.08); p.rotation.set(0,0,0); p.scale.lerp(new THREE.Vector3(0.8,0.8,0.8), 0.05); p.material.opacity = 1;
+                });
+            } else if (state.mode === 'carousel') {
+                group.rotation.y += config.autoRotateSpeed;
+                state.totalRotation += config.autoRotateSpeed;
+
+                if (state.totalRotation > Math.PI * 2 + 1) { 
+                    triggerFinalEnding();
+                    return; 
+                }
+
+                state.particles.forEach(p => {
+                    const x = Math.sin(p.userData.angle) * state.dynamicRadius;
+                    const z = Math.cos(p.userData.angle) * state.dynamicRadius;
+                    p.position.lerp(new THREE.Vector3(x, 0, z), 0.1);
+                    p.rotation.set(0, p.userData.angle, 0); 
+
+                    const totalAngle = group.rotation.y + p.userData.angle;
+                    const normalizedZ = Math.cos(totalAngle); 
+                    
+                    let scale = normalizedZ > 0 ? 1 + normalizedZ * 0.3 : 1;
+                    let opacity = normalizedZ > 0 ? 1 : 0.5;
+
+                    p.scale.lerp(new THREE.Vector3(scale, scale, scale), 0.1);
+                    p.material.transparent = true;
+                    p.material.opacity = opacity;
+                });
+            } else if (state.mode === 'ending') {
+                 state.particles.forEach(p => {
+                    p.scale.lerp(new THREE.Vector3(0,0,0), 0.1);
+                    p.position.z -= 1; 
+                 });
+            }
+            renderer.render(scene, camera);
+        }
+
+        // --- 手势与交互 ---
+        let handLandmarker, videoElem = document.getElementById("webcam");
+        async function initHandTracking() {
+            const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/wasm");
+            handLandmarker = await HandLandmarker.createFromOptions(vision, {
+                baseOptions: { modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`, delegate: "GPU" },
+                runningMode: "VIDEO", numHands: 2
+            });
+            navigator.mediaDevices.getUserMedia({ video: true }).then(s => { videoElem.srcObject=s; videoElem.addEventListener("loadeddata", predictWebcam); });
+        }
+        let lastTime = -1;
+        function predictWebcam() {
+            if (state.mode === 'ending') return;
+            let now = performance.now();
+            if (lastTime !== videoElem.currentTime && handLandmarker) {
+                lastTime = videoElem.currentTime;
+                const results = handLandmarker.detectForVideo(videoElem, now);
+                if (results.landmarks) handleGestures(results.landmarks);
+            }
+            requestAnimationFrame(predictWebcam);
+        }
+        function handleGestures(landmarks) {
+            if (landmarks.length === 0) { 
+                if(state.mode!=='carousel' && state.mode!=='ending') state.mode='scatter'; 
+                return; 
+            }
+            const h1 = landmarks[0], h2 = landmarks.length>1?landmarks[1]:null;
+            
+            if (h1 && h2) {
+                const d1 = dist(h1[8], h2[8]), d2 = dist(h1[4], h2[4]);
+                if (d1 < 0.1 && d2 < 0.15) { startCarousel(); return; }
+            }
+            if (isFist(h1)) { state.mode='heart'; return; }
+            if (isPinch(h1)) { if(!state.isProcessing) interactPinch(); }
+            else { if(state.mode !== 'carousel' && state.mode !== 'ending') state.mode='scatter'; }
+        }
+        const dist = (p1,p2) => Math.sqrt(Math.pow(p1.x-p2.x,2)+Math.pow(p1.y-p2.y,2));
+        const isFist = (h) => dist(h[12],h[0])<0.25 && dist(h[16],h[0])<0.25;
+        const isPinch = (h) => dist(h[4],h[8])<0.05;
+
+        function interactPinch() {
+            state.isProcessing = true;
+            const p = state.particles[Math.floor(Math.random()*state.particles.length)];
+            gsap.timeline({onComplete:()=>setTimeout(()=>state.isProcessing=false,500)})
+                .to(p.position, {x:0,y:0,z:25,duration:1,ease:"power2.out"})
+                .to(p.rotation, {x:0,y:0,z:Math.PI*0.1,duration:1}, "<")
+                .to(p.scale, {x:2.5,y:2.5,duration:1}, "<")
+                .to(p.position, {z:25,duration:0.5});
+        }
+
+        function startCarousel() {
+            if (state.mode === 'carousel' || state.mode === 'ending') return;
+            state.mode = 'carousel';
+            state.totalRotation = 0; 
+            gsap.to(camera.position, { x: 0, y: 0, z: state.cameraDistance, duration: 2 });
+            gsap.to(group.rotation, { x: 0, z: 0, duration: 1 });
+        }
+
+        function triggerFinalEnding() {
+            if (state.mode === 'ending') return;
+            state.mode = 'ending';
+            document.getElementById('ending-layer').style.display = 'flex';
+            gsap.to(".ending-text", { opacity: 1, scale: 1, duration: 3, ease: "elastic.out(1, 0.3)" });
+            gsap.to(".main-title", { opacity: 0, duration: 1 });
+            startFX();
+        }
+
+        function startFX() {
+            const c = document.getElementById('fx-canvas'); const ctx = c.getContext('2d');
+            c.width = window.innerWidth; c.height = window.innerHeight;
+            const items = [];
+            setInterval(() => { 
+                const x = Math.random()*c.width, y = Math.random()*c.height*0.5, color=`hsl(${320+Math.random()*40},100%,60%)`;
+                for(let i=0;i<50;i++) items.push({t:'s',x,y,vx:(Math.random()-0.5)*15,vy:(Math.random()-0.5)*15,l:1,c:color});
+            }, 600); 
+            setInterval(() => { items.push({t:'b',x:Math.random()*c.width,y:c.height+50,vy:-2-Math.random()*3,c:`hsl(${300+Math.random()*60},70%,60%)`,s:20+Math.random()*20}); }, 200);
+            setInterval(() => { items.push({t:'h',x:Math.random()*c.width,y:c.height+20,vy:-1-Math.random()*2,s:15+Math.random()*20,o:1}); }, 100);
+            function loop() {
+                requestAnimationFrame(loop); ctx.clearRect(0,0,c.width,c.height);
+                items.forEach((p,i) => {
+                    if(p.t==='s'){ p.x+=p.vx; p.y+=p.vy; p.vy+=0.15; p.l-=0.02; ctx.fillStyle=p.c; ctx.globalAlpha=p.l; ctx.beginPath(); ctx.arc(p.x,p.y,2,0,Math.PI*2); ctx.fill(); if(p.l<=0) items.splice(i,1); }
+                    else if(p.t==='b'){ p.y+=p.vy; p.x+=Math.sin(p.y*0.05)*0.5; ctx.globalAlpha=0.9; ctx.fillStyle=p.c; ctx.beginPath(); ctx.ellipse(p.x,p.y,p.s*0.8,p.s,0,0,Math.PI*2); ctx.fill(); ctx.strokeStyle='rgba(255,255,255,0.5)'; ctx.beginPath(); ctx.moveTo(p.x,p.y+p.s); ctx.lineTo(p.x,p.y+p.s+30); ctx.stroke(); if(p.y<-50) items.splice(i,1); }
+                    else if(p.t==='h'){ p.y+=p.vy; p.o-=0.002; ctx.globalAlpha=p.o; ctx.fillStyle='#ff69b4'; ctx.font=`${p.s}px Arial`; ctx.fillText("❤",p.x,p.y); if(p.y<-50||p.o<=0) items.splice(i,1); }
+                });
+            }
+            loop();
+        }
+
+        window.addEventListener('resize', () => { camera.aspect = window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+        document.getElementById('btn-music').onclick = () => { const a = document.getElementById('bgm'); a.paused ? a.play() : a.pause(); };
+        document.getElementById('btn-reset').onclick = () => location.reload();
+        document.getElementById('btn-end').onclick = () => triggerFinalEnding(); 
+    </script>
+</body>
+</html>
